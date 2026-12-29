@@ -15,7 +15,17 @@ python run.py --quick
 python evaluate.py --results results/quick
 ```
 
-For final experiments: `python run.py`, then `python evaluate.py`. Change models/settings in `config.json`; use `--device mps`, `cuda` or `cpu` if needed. Models download on first use. Choose a fresh `--output` for another run. **Quick checks are not final results.**
+For final experiments: `python run.py`, then `python evaluate.py`. Change models/settings in `config.json`; use `--device mps`, `cuda`, `directml` or `cpu` if needed. Models download on first use. Choose a fresh `--output` for another run. **Quick checks are not final results.**
+
+For an AMD GPU on Windows, install the optional DirectML dependencies in the virtual environment:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-directml.txt
+.\.venv\Scripts\python.exe run.py --quick --device directml --output results/dml-quick
+```
+
+DirectML is a preview backend and not every operation is supported or accelerated. The DirectML dependency pins PyTorch 2.4.1; installation may replace the version already in the virtual environment.
+See [DIRECTML_README.md](DIRECTML_README.md) for reusable setup and compatibility notes.
 
 ## Two evaluations
 

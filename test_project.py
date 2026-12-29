@@ -6,7 +6,8 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from run import score_document, decoding_options, save_json, file_hash
+from unittest.mock import patch
+from run import score_document, decoding_options, save_json, file_hash, resolve_device, synchronize
 from evaluate import repetition, diversity, evaluate
 
 ROOT = Path(__file__).resolve().parent
@@ -40,6 +41,26 @@ class Checks(unittest.TestCase):
         self.assertEqual(decoding_options("nucleus")["top_k"], 0)
         self.assertEqual(decoding_options("beam")["num_beams"], 3)
         self.assertFalse(decoding_options("greedy")["do_sample"])
+
+    def test_directml_device_selection(self):
+        device = object()
+        directml = SimpleNamespace(device=lambda: device)
+        torch = SimpleNamespace(
+            cuda=SimpleNamespace(is_available=lambda: False),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+        )
+        backend, resolved_device, selected_directml = resolve_device("auto", torch, directml)
+        self.assertEqual(backend, "directml")
+        self.assertIs(resolved_device, device)
+        self.assertIs(selected_directml, directml)
+
+    def test_directml_requires_optional_dependency(self):
+        with patch.dict("sys.modules", {"torch_directml": None}):
+            with self.assertRaisesRegex(RuntimeError, "requirements-directml.txt"):
+                resolve_device("directml", SimpleNamespace())
+
+    def test_directml_synchronization(self):
+        synchronize("directml", "cpu")
 
     def test_repetition(self):
         self.assertEqual(repetition("a b c a b c"), .25)

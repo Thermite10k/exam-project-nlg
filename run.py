@@ -40,7 +40,7 @@ def score_document(model, ids, device, context=1024, stride=512):
     if not 1 <= stride < context:
         raise ValueError("Require 1 <= stride < context")
     total_nll, count, previous_end = 0.0, 0, 0
-    with torch.inference_mode():
+    with torch.no_grad():
         for start in range(0, len(ids), stride):
             end = min(start + context, len(ids))
             first = max(previous_end, start + 1)
@@ -71,12 +71,41 @@ def decoding_options(method):
     raise ValueError("Unknown decoding method")
 
 
-def synchronize(device):
+def synchronize(backend, device):
     import torch
-    if device == "cuda":
+    if backend == "cuda":
         torch.cuda.synchronize()
-    elif device == "mps":
+    elif backend == "mps":
         torch.mps.synchronize()
+    elif backend == "directml":
+        # Reading a scalar back synchronizes queued work; torch-directml exposes no synchronize API.
+        torch.tensor(0, device=device).item()
+
+
+def resolve_device(requested, torch, directml=None):
+    automatic = requested == "auto"
+    if automatic:
+        if torch.cuda.is_available():
+            requested = "cuda"
+        elif torch.backends.mps.is_available():
+            requested = "mps"
+        else:
+            requested = "directml"
+    if requested == "directml":
+        if directml is None:
+            try:
+                import torch_directml as directml
+            except ModuleNotFoundError as exc:
+                if exc.name != "torch_directml":
+                    raise
+                if automatic:
+                    return "cpu", "cpu", None
+                raise RuntimeError(
+                    "DirectML was requested but torch-directml is not installed; "
+                    "install requirements-directml.txt"
+                ) from exc
+        return requested, directml.device(), directml
+    return requested, requested, None
 
 
 def load(spec, device, cache):
@@ -92,7 +121,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config", default="config.json")
     p.add_argument("--output", help="Fresh result directory; defaults to results/full or results/quick")
-    p.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
+    p.add_argument("--device", choices=["auto", "cpu", "mps", "cuda", "directml"], default="auto")
     p.add_argument("--quick", action="store_true", help="Two examples, short outputs: execution check only")
     a = p.parse_args()
     cfg = json.loads((ROOT / a.config).read_text())
@@ -103,18 +132,22 @@ def main():
     import transformers
     from transformers import GenerationConfig, set_seed
     torch.set_num_threads(2)
-    device = a.device
-    if device == "auto":
-        device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    backend, device, directml = resolve_device(a.device, torch)
     documents = read_jsonl(ROOT / "data/lm_test.jsonl")
     prompts = read_jsonl(ROOT / "data/creative_test.jsonl")
     if a.quick:
         documents, prompts = documents[:2], prompts[:2]
     budget, warmups = (16, 1) if a.quick else (cfg["max_new_tokens"], cfg["warmups"])
     out.mkdir(parents=True)
+    if backend == "cuda":
+        hardware = torch.cuda.get_device_name()
+    elif directml is not None:
+        hardware = directml.device_name(0).rstrip("\x00")
+    else:
+        hardware = platform.platform()
     settings = {"status": "running", "quick_check": a.quick, "config": cfg,
-                "device": device, "dtype": "float32", "batch_size": 1, "cpu_threads": 2,
-                "hardware": torch.cuda.get_device_name() if device == "cuda" else platform.platform(),
+                "device": backend, "dtype": "float32", "batch_size": 1, "cpu_threads": 2,
+                "hardware": hardware,
                 "torch": torch.__version__, "transformers": transformers.__version__,
                 "max_new_tokens": budget, "warmups": warmups,
                 "document_ids": [r["id"] for r in documents], "prompt_ids": [r["id"] for r in prompts],
@@ -147,9 +180,9 @@ def main():
     if cfg["generator"].get("chat", True) and not tokenizer.chat_template:
         raise ValueError("Set generator.chat=false for a base LM without a chat template")
 
-    @torch.inference_mode()
+    @torch.no_grad()
     def generate(row, generation):
-        synchronize(device)
+        synchronize(backend, device)
         start = time.perf_counter()
         text = row["prompt"]
         if cfg["generator"].get("chat", True):
@@ -159,7 +192,7 @@ def main():
         if length + budget > model.config.max_position_embeddings:
             raise ValueError("Prompt plus generation budget exceeds context; do not silently truncate")
         output = model.generate(**inputs, generation_config=generation)[0, length:].tolist()
-        synchronize(device)
+        synchronize(backend, device)
         continuation = tokenizer.decode(output, skip_special_tokens=True)
         return {"id": row["id"], "prompt": row["prompt"], "continuation": continuation,
                 "seconds": time.perf_counter()-start, "tokens": len(output),
