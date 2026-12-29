@@ -39,7 +39,7 @@ def diversity(runs):
 
 def evaluate(folder):
     folder = Path(folder)
-    settings = json.loads((folder / "settings.json").read_text())
+    settings = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
     if settings["status"] != "complete":
         raise ValueError("Run is incomplete")
     groups, expected_prompts = {}, None
@@ -82,7 +82,7 @@ def evaluate(folder):
         save_json(key_path, key)
     if not rating_path.exists() or not key_path.exists():
         raise ValueError("Both rating sheet and private key must be present")
-    key = json.loads(key_path.read_text())
+    key = json.loads(key_path.read_text(encoding="utf-8"))
     current = {method: {r["id"]: r["continuation"] for r in min(runs, key=lambda run: run[0]["seed"])}
                for method, runs in groups.items()}
     if len(key) != len(groups) * min(30, len(expected_prompts)) or any(

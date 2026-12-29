@@ -86,16 +86,16 @@ class Checks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             save_json(root/'settings.json', {'status':'complete','quick_check':True,'prompt_ids':['a']})
-            row = {'id':'a','prompt':'story','continuation':'a b c','method':'greedy','seed':42,
+            row = {'id':'a','prompt':'story','continuation':'a story: café 🌙','method':'greedy','seed':42,
                    'seconds':.1,'tokens':3,'hit_limit':False}
-            (root/'greedy_seed42.jsonl').write_text(json.dumps(row)+'\n')
+            (root/'greedy_seed42.jsonl').write_text(json.dumps(row)+'\n', encoding='utf-8')
             first = evaluate(root)
             self.assertIsNone(first[0]['relevance_1_to_5'])
             sheet = root/'human_ratings.csv'
-            before = sheet.read_text()
+            before = sheet.read_text(encoding='utf-8')
             evaluate(root)
-            self.assertEqual(sheet.read_text(), before)
-            with sheet.open(newline='') as f:
+            self.assertEqual(sheet.read_text(encoding='utf-8'), before)
+            with sheet.open(encoding='utf-8', newline='') as f:
                 rows = list(csv.DictReader(f))
             self.assertNotIn('method', rows[0])
             rows[0]['relevance_1_to_5'] = '4'
